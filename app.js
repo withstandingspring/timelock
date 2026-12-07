@@ -178,22 +178,18 @@ async function process(L) {
     finally { delete busy[L.id]; render(); }
     return;
   }
-  const safeDue = L.safety && t >= L.safety.at;
+  if (L.safety && t >= L.safety.at && !L.safetyDue) { L.safetyDue = true; touch(L); save(); } // ask first: Open it or Renew
   const mainDue = L.capsule && t >= L.capsule.at;
-  if (!safeDue && !mainDue) return;
+  if (!mainDue) return;
   busy[L.id] = true; render();
   try {
-    if (safeDue) {
-      const n = await openCapsule(L.safety.ct);
-      plain[L.id] = n; savePlain();
-      L.opened = { how: 'safety', at: now(), ct: L.safety.ct }; L.capsule = null; L.safety = null; delete mem[L.id]; delete L.winCap;
-    } else {
+    {
       const n = await openCapsule(L.capsule.ct);
       if (L.pending) { applyTiming(L, L.pending); delete L.pending; } // a change saved while sealed takes effect now
       if (!repeating(L) && L.unlockAt > now() + 3000) L.capsule = await seal(L.unlockAt, n); // pending change moved it later
       else if (!repeating(L)) {
         plain[L.id] = n; savePlain();
-        L.opened = { how: 'time', at: now(), ct: L.capsule.ct }; L.capsule = null; L.safety = null;
+        L.opened = { how: 'time', at: now(), ct: L.capsule.ct }; L.capsule = null; L.safety = null; delete L.safetyDue;
       } else {
       const t2 = now(), w = currentWindow(L, t2), thisCt = L.capsule.ct;
       const next = nextWindowStart(L, w ? w.end - 1 : t2);
@@ -262,13 +258,13 @@ function cardHTML(L) {
     const visible = !hold && open && !gs && !usedUp && (!needsPeek || peeks[L.id] > t);
     let pill = gs ? ['busy', gs.req ? 'Waiting' : 'Ready'] : open ? ['open', 'Unlocked'] : busy[L.id] ? ['busy', 'Working'] : ['locked', 'Locked'];
     let count;
-    const nextAt = Math.min(L.capsule ? L.capsule.at : Infinity, L.safety ? L.safety.at : Infinity);
+    const nextAt = Math.min(L.capsule ? L.capsule.at : Infinity, L.safety && !L.safetyDue ? L.safety.at : Infinity);
     if (busy[L.id]) count = 'Fetching the drand key and unlocking…';
     else if (errs[L.id]) count = errs[L.id].msg;
     else if (gs) count = gs.req ? 'Shows in ' + dur(gs.req.at + L.gate.waitMs - t) + (m ? ' if the window is still open (closes ' + hm(m.until) + ')' : '')
       : 'Time reached. ' + (L.gate.loc ? 'Tap ' + gateLabel(L) + ' at the place to view it.' : 'Tap Request to start the ' + unitTxt(L.gate.waitMs) + ' wait.');
     else if (usedUp) count = 'Already revealed this window · hides in ' + dur(m.until - t);
-    else if (hold) count = (m ? 'Hides in ' + dur(m.until - t) + ' · ' : '') + 'Press and hold the box to see it';
+    else if (hold) count = (m ? 'Hides in ' + dur(m.until - t) + ' · ' : '') + (L.opened && L.opened.how === 'safety' ? 'Opened by the safety unlock · ' : '') + 'Press and hold the box to see it';
     else if (visible && needsPeek) count = 'Covering again in ' + dur(peeks[L.id] - t);
     else if (L.opened) count = L.opened.how === 'safety' ? 'Opened by the safety unlock' : 'Unlocked ' + when(L.opened.at);
     else if (m) count = 'Hides in ' + dur(m.until - t);
@@ -289,7 +285,7 @@ function cardHTML(L) {
     if (confirmDel === L.id) acts += `<span class="rule">Delete this lock? ${open ? '' : 'The number will be gone for good.'}</span><button class="btn danger" data-act="delgo" data-id="${L.id}">Delete</button><button class="btn" data-act="delno">Keep</button>`;
     else acts += (ntfyTopic && !L.opened ? `<button class="btn" data-act="notify" data-id="${L.id}">Notify: ${!L.notify ? 'off' : L.notify === 'quiet' ? 'not during quiet hours' : 'always'}</button>` : '') + `<button class="btn" data-act="edit" data-id="${L.id}">Edit</button>` + (L.mode === 'cycle' && !L.opened ? `<button class="btn" data-act="excl" data-id="${L.id}">Exclusions</button>` : '') + `<button class="btn" data-act="pin" data-id="${L.id}">${L.pinned ? 'Unpin' : 'Pin to top'}</button><button class="btn danger" data-act="del" data-id="${L.id}">Delete</button>`;
     const extra = [];
-    if (L.safety) extra.push('safety unlock ' + when(L.safety.at));
+    if (L.safety && !L.safetyDue) extra.push('safety unlock ' + when(L.safety.at));
     if (L.once && repeating(L)) extra.push('one reveal per window');
     if (L.peekSec) extra.push('brief reveal ' + L.peekSec + 's');
     if (L.protect) extra.push('protected from deletion');
@@ -300,9 +296,10 @@ function cardHTML(L) {
     if (L.pending) extra.push('change waiting for the next unlock: ' + ruleTxt(Object.assign({}, L, L.pending)));
     const fr = fresh[L.id] && t - fresh[L.id] < 3000 ? t - fresh[L.id] : null; // new-lock glow; negative delay keeps it smooth across refreshes
     const strictOpen = L.strict && m;
+    const safeBand = L.safetyDue && L.safety ? `<div class="safeBand" role="note"><strong>Safety unlock reached</strong>Open it for good now, or renew the safety unlock to push it back.<div class="actions"><button class="btn danger" data-act="safeopen" data-id="${L.id}">Open it</button><button class="btn" data-act="saferenew" data-id="${L.id}">Renew…</button></div></div>` : '';
     const band = strictOpen ? `<div class="strictBand" role="note"><strong>Strict lock</strong>This number is only kept while this page stays open. If it reloads or your phone closes the tab, it's gone until the next window${L.capsule ? ', ' + esc(when(L.capsule.at)) : ''}. Write it down now if you need it.</div>` : '';
     return `<article class="card${visible ? ' open' : ''}${strictOpen ? ' strictOpen' : ''}${L.pinned ? ' pinned' : ''}${fr != null ? ' fresh' : ''}"${fr != null ? ` style="animation-delay:-${fr}ms"` : ''}>
-      <div class="top"><h3>${esc(L.label)}</h3><span class="pill ${pill[0]}">${pill[1]}</span></div>${band}
+      <div class="top"><h3>${esc(L.label)}</h3><span class="pill ${pill[0]}">${pill[1]}</span></div>${band}${safeBand}
       ${hold ? `<button type="button" class="holdBtn" data-hold="${L.id}" aria-label="Press and hold to show the number"><span>Hold to show</span></button>`
         : `<div class="digits${visible ? '' : ' hidden'}">${visible ? esc(num) : '••••••'}</div>`}
       <div class="count">${esc(count)}</div>
@@ -414,6 +411,40 @@ document.querySelector('.tabs').addEventListener('click', e => {
   showTab(b.dataset.tab);
 });
 
+/* ---------- safety unlock: ask before opening, or renew ---------- */
+const safetyLen = L => L.safetyMs || (L.safety && L.created && L.safety.at > L.created ? Math.round((L.safety.at - L.created) / 60000) * 60000 : 7 * 86400000);
+async function openSafety(L) {
+  if (!L.safety || busy[L.id]) return;
+  busy[L.id] = true; render();
+  try {
+    const n = await openCapsule(L.safety.ct);
+    plain[L.id] = n; savePlain();
+    L.opened = { how: 'safety', at: now(), ct: L.safety.ct }; L.capsule = null; L.safety = null; delete L.safetyDue; delete mem[L.id]; delete L.winCap;
+    touch(L); save(); toast('"' + L.label + '" is open for good.');
+  } catch (e) { toast("Couldn't reach drand to open it. Try again in a moment."); }
+  finally { delete busy[L.id]; render(); }
+}
+let renewId = null;
+function openRenew(L) {
+  renewId = L.id; setLen('sr-n', 'sr-unit', safetyLen(L));
+  $('srText').textContent = 'Renew the safety unlock for "' + L.label + '". It will be asked about again after:';
+  $('safePanel').hidden = false; $('safePanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeRenew() { renewId = null; $('safePanel').hidden = true; }
+$('srCancel').addEventListener('click', closeRenew);
+$('srGo').addEventListener('click', async () => {
+  const L = locks.find(l => l.id === renewId && !l.deleted); if (!L || !L.safety) return closeRenew();
+  const ms = Math.round(+$('sr-n').value * +$('sr-unit').value); if (!(ms > 0)) return;
+  const btn = $('srGo'); btn.disabled = true;
+  try { // wrap the old safety seal inside a new one for later; the number isn't needed and the old seal is overwritten
+    const r = engine.roundFor(now() + ms);
+    L.safety = { round: r, at: engine.timeOf(r), ct: await engine.encrypt(r, L.safety.ct) };
+    L.safetyMs = ms; delete L.safetyDue; touch(L); save(); bookAll(); closeRenew();
+    fresh[L.id] = now(); toast('Safety unlock renewed. Next asked ' + when(L.safety.at) + '.');
+  } catch (e) { toast('Renewing failed: ' + e.message); }
+  finally { btn.disabled = false; render(); }
+});
+
 /* ---------- hold to show ---------- */
 let holdingId = null;
 const holdOn = L => L.hold === undefined ? !window.__TL_NOHOLD__ : !!L.hold; // locks made before this option count as on
@@ -446,6 +477,8 @@ function onCardClick(e) {
   if (a === 'relock' && mem[L.id]) { const c = confirmRelock = { id: L.id }; setTimeout(() => { if (confirmRelock === c) { confirmRelock = null; render(); } }, 15000); }
   if (a === 'relockno') confirmRelock = null;
   if (a === 'req') { request(L); return; }
+  if (a === 'safeopen') { openSafety(L); return; }
+  if (a === 'saferenew') { openRenew(L); return; }
   if (a === 'relockgo' && mem[L.id]) { // end this window early; the next window is already sealed
     confirmRelock = null;
     L.closedWin = mem[L.id].win; delete L.winCap; delete mem[L.id]; delete peeks[L.id]; touch(L); save(); toast('Relocked. Next visible ' + when(L.capsule.at) + '.');
@@ -694,7 +727,7 @@ $('form').addEventListener('submit', async e => {
     L.capsule = await seal(firstOpening(L, t), num);
     if ($('o-safe').checked) {
       const safeAt = t + (Math.max(1, n('o-safen')) || 7) * n('o-safeunit');
-      if (repeating(L) || safeAt < L.unlockAt) L.safety = await seal(safeAt, num);
+      if (repeating(L) || safeAt < L.unlockAt) { L.safety = await seal(safeAt, num); L.safetyMs = safeAt - t; }
     }
     locks.unshift(L); save(); bookAll();
     fresh[L.id] = now(); sealedOk = true;
@@ -1075,7 +1108,7 @@ function targets(L, t, keep) { // keep: the wider range of bookings to leave alo
   const out = [], label = L.label;
   if (!repeating(L)) {
     const at = Math.min(L.capsule ? L.capsule.at : Infinity, L.safety ? L.safety.at : Infinity);
-    if (at < Infinity) out.push(applyQuiet(L, { seq: 'tl' + L.id, at, body: '"' + label + '" is unlocking now.' }, false));
+    if (at < Infinity) out.push(applyQuiet(L, { seq: 'tl' + L.id, at, body: L.safety && at === L.safety.at ? '"' + label + '": safety unlock reached. Open the app to open it or renew it.' : '"' + label + '" is unlocking now.' }, false));
   } else {
     let w = nextWindowStart(L, t);
     const horizon = t + (L.mode === 'cycle' ? (keep ? 26 : 6) * 3600000 : MAX_AHEAD);
@@ -1084,7 +1117,7 @@ function targets(L, t, keep) { // keep: the wider range of bookings to leave alo
       out.push(applyQuiet(L, { seq: 'tl' + L.id + '-' + Math.floor(w / 1000), at: w, body: '"' + label + '" is visible now until ' + hm(end) + '.' }, true));
       w = nextWindowStart(L, w);
     }
-    if (L.safety) out.push(applyQuiet(L, { seq: 'tl' + L.id + '-safe', at: L.safety.at, body: '"' + label + '" is unlocking for good (safety unlock).' }, false));
+    if (L.safety) out.push(applyQuiet(L, { seq: 'tl' + L.id + '-safe', at: L.safety.at, body: '"' + label + '": safety unlock reached. Open the app to open it or renew it.' }, false));
   }
   return out.filter(x => x && x.at - t > 15000 && x.at - t <= MAX_AHEAD);
 }

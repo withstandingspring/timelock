@@ -96,6 +96,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .holdBtn span{font-weight:600;font-size:1rem}
 .holdBtn.showing{color:var(--ink);border-style:solid;border-color:var(--ok);background:var(--ok-soft)}
 .holdBtn.showing span{font-family:var(--mono);font-size:1.9rem;letter-spacing:.12em;font-variant-numeric:tabular-nums}
+.safeBand{background:var(--brass-soft);color:var(--ink);border:2px solid var(--brass);border-radius:8px;padding:10px 12px;line-height:1.4;display:flex;flex-direction:column;gap:8px}
+.safeBand strong{display:block;text-transform:uppercase;letter-spacing:.08em;font-size:.8rem;color:var(--brass)}
 .empty{color:var(--muted);text-align:center;padding:24px}
 .how p{margin:8px 0 0;color:var(--muted);font-size:.9rem}
 </style>
@@ -133,6 +135,19 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   </section>
 
   <p class="ok" id="toast" role="status" hidden></p>
+
+  <section class="panel" id="safePanel" hidden>
+    <h2>Renew safety unlock</h2>
+    <p style="margin:0" id="srText"></p>
+    <div class="row">
+      <label>Renew for<input id="sr-n" type="number" min="1" value="7"></label>
+      <label>Unit<select id="sr-unit"><option value="3600000">hours</option><option value="86400000" selected>days</option><option value="604800000">weeks</option></select></label>
+    </div>
+    <div class="actions">
+      <button class="primary" type="button" id="srGo">Renew</button>
+      <button class="btn" type="button" id="srCancel">Cancel</button>
+    </div>
+  </section>
 
   <section class="panel" id="delPanel" hidden>
     <h2>Delete protected lock</h2>
@@ -390,9 +405,9 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   </details>
   </div>
 
-  <p class="net" style="text-align:center;margin:0">Version 27</p>
+  <p class="net" style="text-align:center;margin:0">Version 28</p>
 </div>
 <script src="vendor/tlock.js?v=0.9.0"></script>
-<script src="app.js?v=27"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>
